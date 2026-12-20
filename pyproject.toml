@@ -1,0 +1,17 @@
+[project]
+name = "codebase-qa"
+version = "0.1.0"
+description = "Phase 1: Python repository Q&A in the terminal"
+requires-python = ">=3.14"
+dependencies = [
+  "tree-sitter==0.26.0",
+  "tree-sitter-language-pack==1.23.1",
+  "psycopg==3.3.8",
+  "psycopg-binary==3.3.8",
+  "pgvector==0.5.1",
+  "sentence-transformers==6.2.0",
+  "torch==2.15.0",
+]
+
+[tool.unittest]
+start-directory = "tests"

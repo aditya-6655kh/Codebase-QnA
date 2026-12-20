@@ -1,0 +1,580 @@
+{
+  "schema_version": 1,
+  "provenance": "Agent-authored source-reviewed development set; labels chosen before retrieval runs, not a held-out benchmark.",
+  "repositories": [
+    {
+      "name": "itsdangerous",
+      "id": "00a27f55-448a-5be9-ae71-faa6adf3af79",
+      "url": "https://github.com/pallets/itsdangerous",
+      "commit_sha": "672971d66a2ef9f85151e53283113f33d642dabd"
+    },
+    {
+      "name": "blinker",
+      "id": "93442aff-676e-5901-a1e8-5c10d1eb3b7d",
+      "url": "https://github.com/pallets-eco/blinker",
+      "commit_sha": "c3364059663df1ddce32799d6b1922af89a345f6"
+    }
+  ],
+  "questions": [
+    {
+      "id": "itsdangerous-01",
+      "repo": "itsdangerous",
+      "question": "How are expected and supplied signatures compared without an ordinary equality check?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/signer.py",
+          "symbol": "SigningAlgorithm.verify_signature",
+          "start_line": 28,
+          "end_line": 28,
+          "text": "        return hmac.compare_digest(sig, self.get_signature(key, value))"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-02",
+      "repo": "itsdangerous",
+      "question": "What signature does the algorithm that disables signing produce?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/signer.py",
+          "symbol": "NoneAlgorithm.get_signature",
+          "start_line": 37,
+          "end_line": 37,
+          "text": "        return b\"\""
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-03",
+      "repo": "itsdangerous",
+      "question": "Where is SHA-1 access deferred until runtime to accommodate FIPS builds?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/signer.py",
+          "symbol": "_lazy_sha1",
+          "start_line": 45,
+          "end_line": 45,
+          "text": "    return hashlib.sha1(string)"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-04",
+      "repo": "itsdangerous",
+      "question": "How does the HMAC algorithm compute a signature from a key and payload?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/signer.py",
+          "symbol": "HMACAlgorithm.get_signature",
+          "start_line": 63,
+          "end_line": 63,
+          "text": "        mac = hmac.new(key, msg=value, digestmod=self.digest_method)"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-05",
+      "repo": "itsdangerous",
+      "question": "How is a single secret converted into the same list representation as multiple secrets?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/signer.py",
+          "symbol": "_make_keys_list",
+          "start_line": 71,
+          "end_line": 71,
+          "text": "        return [want_bytes(secret_key)]"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-06",
+      "repo": "itsdangerous",
+      "question": "Why does constructing a signer reject some separator characters?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/signer.py",
+          "symbol": "Signer.__init__",
+          "start_line": 146,
+          "end_line": 146,
+          "text": "        if self.sep in _base64_alphabet:"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-07",
+      "repo": "itsdangerous",
+      "question": "Which secret is exposed by the compatibility secret_key property after key rotation?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/signer.py",
+          "symbol": "Signer.secret_key",
+          "start_line": 180,
+          "end_line": 180,
+          "text": "        return self.secret_keys[-1]"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-08",
+      "repo": "itsdangerous",
+      "question": "Where is the signing key derived using HMAC and a salt?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/signer.py",
+          "symbol": "Signer.derive_key",
+          "start_line": 206,
+          "end_line": 206,
+          "text": "        elif self.key_derivation == \"hmac\":"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-09",
+      "repo": "itsdangerous",
+      "question": "Where is a raw algorithm signature converted to a URL-compatible representation?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/signer.py",
+          "symbol": "Signer.get_signature",
+          "start_line": 220,
+          "end_line": 220,
+          "text": "        return base64_encode(sig)"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-10",
+      "repo": "itsdangerous",
+      "question": "How are the payload, separator and signature assembled into the signed value?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/signer.py",
+          "symbol": "Signer.sign",
+          "start_line": 225,
+          "end_line": 225,
+          "text": "        return value + self.sep + self.get_signature(value)"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-11",
+      "repo": "itsdangerous",
+      "question": "In what order are rotated secret keys tried when verifying a signature?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/signer.py",
+          "symbol": "Signer.verify_signature",
+          "start_line": 236,
+          "end_line": 236,
+          "text": "        for secret_key in reversed(self.secret_keys):"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-12",
+      "repo": "itsdangerous",
+      "question": "How does unsigning separate a payload from its signature when separators also occur in the payload?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/signer.py",
+          "symbol": "Signer.unsign",
+          "start_line": 251,
+          "end_line": 251,
+          "text": "        value, sig = signed_value.rsplit(self.sep, 1)"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-13",
+      "repo": "itsdangerous",
+      "question": "Where is a bad-signature exception converted into a boolean validation result?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/signer.py",
+          "symbol": "Signer.validate",
+          "start_line": 265,
+          "end_line": 265,
+          "text": "        except BadSignature:"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-14",
+      "repo": "itsdangerous",
+      "question": "What time source and precision are used for timestamped signatures?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/timed.py",
+          "symbol": "TimestampSigner.get_timestamp",
+          "start_line": 33,
+          "end_line": 33,
+          "text": "        return int(time.time())"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-15",
+      "repo": "itsdangerous",
+      "question": "How is a signing timestamp converted into a timezone-aware datetime?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/timed.py",
+          "symbol": "TimestampSigner.timestamp_to_datetime",
+          "start_line": 43,
+          "end_line": 43,
+          "text": "        return datetime.fromtimestamp(ts, tz=timezone.utc)"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-16",
+      "repo": "itsdangerous",
+      "question": "How is the timestamp encoded before it is attached to a signed payload?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/timed.py",
+          "symbol": "TimestampSigner.sign",
+          "start_line": 48,
+          "end_line": 48,
+          "text": "        timestamp = base64_encode(int_to_bytes(self.get_timestamp()))"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-17",
+      "repo": "itsdangerous",
+      "question": "Where is a signed value rejected because its age exceeds the allowed lifetime?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/timed.py",
+          "symbol": "TimestampSigner.unsign",
+          "start_line": 141,
+          "end_line": 141,
+          "text": "            if age > max_age:"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-18",
+      "repo": "itsdangerous",
+      "question": "What happens when a valid signature appears to come from the future?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/timed.py",
+          "symbol": "TimestampSigner.unsign",
+          "start_line": 148,
+          "end_line": 148,
+          "text": "            if age < 0:"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-19",
+      "repo": "itsdangerous",
+      "question": "Why does loading a timed payload stop instead of trying another signer after expiration?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/timed.py",
+          "symbol": "TimedSerializer.loads",
+          "start_line": 213,
+          "end_line": 213,
+          "text": "            except SignatureExpired:"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-20",
+      "repo": "itsdangerous",
+      "question": "Where are deserializer exceptions wrapped as invalid-payload errors?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/serializer.py",
+          "symbol": "Serializer.load_payload",
+          "start_line": 265,
+          "end_line": 265,
+          "text": "            raise BadPayload("
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-21",
+      "repo": "itsdangerous",
+      "question": "How is serialized output guaranteed to be bytes?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/serializer.py",
+          "symbol": "Serializer.dump_payload",
+          "start_line": 276,
+          "end_line": 276,
+          "text": "        return want_bytes(self.serializer.dumps(obj, **self.serializer_kwargs))"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-22",
+      "repo": "itsdangerous",
+      "question": "Where are stored keys and keyword options passed to a new signer?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/serializer.py",
+          "symbol": "Serializer.make_signer",
+          "start_line": 285,
+          "end_line": 285,
+          "text": "        return self.signer(self.secret_keys, salt=salt, **self.signer_kwargs)"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-23",
+      "repo": "itsdangerous",
+      "question": "How are fallback signers combined with rotated secret keys?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/serializer.py",
+          "symbol": "Serializer.iter_unsigners",
+          "start_line": 306,
+          "end_line": 306,
+          "text": "            for secret_key in self.secret_keys:"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-24",
+      "repo": "itsdangerous",
+      "question": "Where does serialization hand its payload to the signer?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/serializer.py",
+          "symbol": "Serializer.dumps",
+          "start_line": 315,
+          "end_line": 315,
+          "text": "        rv = self.make_signer(salt).sign(payload)"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-25",
+      "repo": "itsdangerous",
+      "question": "How does the serializer write a signed representation into a file-like object?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/serializer.py",
+          "symbol": "Serializer.dump",
+          "start_line": 326,
+          "end_line": 326,
+          "text": "        f.write(self.dumps(obj, salt))"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-26",
+      "repo": "itsdangerous",
+      "question": "How does loading verify the signature before deserializing the payload?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/serializer.py",
+          "symbol": "Serializer.loads",
+          "start_line": 339,
+          "end_line": 339,
+          "text": "                return self.load_payload(signer.unsign(s))"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-27",
+      "repo": "itsdangerous",
+      "question": "How is loading from a file delegated to the string-loading operation?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/serializer.py",
+          "symbol": "Serializer.load",
+          "start_line": 347,
+          "end_line": 347,
+          "text": "        return self.loads(f.read(), salt)"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-28",
+      "repo": "itsdangerous",
+      "question": "How does unsafe loading handle a failed signature that has no recoverable payload?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/serializer.py",
+          "symbol": "Serializer._loads_unsafe_impl",
+          "start_line": 383,
+          "end_line": 383,
+          "text": "            if e.payload is None:"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-29",
+      "repo": "itsdangerous",
+      "question": "What size comparison decides whether URL-safe serialized data is compressed?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/url_safe.py",
+          "symbol": "URLSafeSerializerMixin.dump_payload",
+          "start_line": 60,
+          "end_line": 60,
+          "text": "        if len(compressed) < (len(json) - 1):"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-30",
+      "repo": "itsdangerous",
+      "question": "Where is a compressed URL-safe payload decompressed after decoding?",
+      "evidence": [
+        {
+          "file_path": "src/itsdangerous/url_safe.py",
+          "symbol": "URLSafeSerializerMixin.load_payload",
+          "start_line": 46,
+          "end_line": 46,
+          "text": "                json = zlib.decompress(json)"
+        }
+      ]
+    },
+    {
+      "id": "blinker-01",
+      "repo": "blinker",
+      "question": "Where does connecting a receiver choose between weak and strong storage?",
+      "evidence": [
+        {
+          "file_path": "src/blinker/base.py",
+          "symbol": "Signal.connect",
+          "start_line": 110,
+          "end_line": 110,
+          "text": "        if weak:"
+        }
+      ]
+    },
+    {
+      "id": "blinker-02",
+      "repo": "blinker",
+      "question": "How does the sender-specific connection decorator register its decorated function?",
+      "evidence": [
+        {
+          "file_path": "src/blinker/base.py",
+          "symbol": "Signal.connect_via",
+          "start_line": 162,
+          "end_line": 162,
+          "text": "            self.connect(fn, sender, weak)"
+        }
+      ]
+    },
+    {
+      "id": "blinker-03",
+      "repo": "blinker",
+      "question": "How is a temporary signal connection removed even when the with block raises?",
+      "evidence": [
+        {
+          "file_path": "src/blinker/base.py",
+          "symbol": "Signal.connected_to",
+          "start_line": 189,
+          "end_line": 189,
+          "text": "            self.disconnect(receiver)"
+        }
+      ]
+    },
+    {
+      "id": "blinker-04",
+      "repo": "blinker",
+      "question": "How is signal delivery restored when leaving a muted context?",
+      "evidence": [
+        {
+          "file_path": "src/blinker/base.py",
+          "symbol": "Signal.muted",
+          "start_line": 202,
+          "end_line": 202,
+          "text": "            self.is_muted = False"
+        }
+      ]
+    },
+    {
+      "id": "blinker-05",
+      "repo": "blinker",
+      "question": "What happens when synchronous signal dispatch meets an async receiver without a wrapper?",
+      "evidence": [
+        {
+          "file_path": "src/blinker/base.py",
+          "symbol": "Signal.send",
+          "start_line": 245,
+          "end_line": 245,
+          "text": "                    raise RuntimeError(\"Cannot send to a coroutine function.\")"
+        }
+      ]
+    },
+    {
+      "id": "blinker-06",
+      "repo": "blinker",
+      "question": "How does asynchronous dispatch invoke an async receiver?",
+      "evidence": [
+        {
+          "file_path": "src/blinker/base.py",
+          "symbol": "Signal.send_async",
+          "start_line": 299,
+          "end_line": 299,
+          "text": "                result = await receiver(sender, **kwargs)"
+        }
+      ]
+    },
+    {
+      "id": "blinker-07",
+      "repo": "blinker",
+      "question": "Why can a signal report a receiver for a sender that has no sender-specific subscriptions?",
+      "evidence": [
+        {
+          "file_path": "src/blinker/base.py",
+          "symbol": "Signal.has_receivers_for",
+          "start_line": 318,
+          "end_line": 318,
+          "text": "        if self._by_sender[ANY_ID]:"
+        }
+      ]
+    },
+    {
+      "id": "blinker-08",
+      "repo": "blinker",
+      "question": "How are dead weak receiver references removed while finding receivers?",
+      "evidence": [
+        {
+          "file_path": "src/blinker/base.py",
+          "symbol": "Signal.receivers_for",
+          "start_line": 357,
+          "end_line": 357,
+          "text": "                    self._disconnect(receiver_id, ANY_ID)"
+        }
+      ]
+    },
+    {
+      "id": "blinker-09",
+      "repo": "blinker",
+      "question": "Where is a receiver removed completely when disconnecting it from all senders?",
+      "evidence": [
+        {
+          "file_path": "src/blinker/base.py",
+          "symbol": "Signal._disconnect",
+          "start_line": 394,
+          "end_line": 394,
+          "text": "            self.receivers.pop(receiver_id, None)"
+        }
+      ]
+    },
+    {
+      "id": "blinker-10",
+      "repo": "blinker",
+      "question": "How does requesting a named signal create it once and reuse it later?",
+      "evidence": [
+        {
+          "file_path": "src/blinker/base.py",
+          "symbol": "Namespace.signal",
+          "start_line": 494,
+          "end_line": 494,
+          "text": "            self[name] = NamedSignal(name, doc)"
+        }
+      ]
+    }
+  ]
+}

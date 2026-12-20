@@ -1,0 +1,7 @@
+.venv/
+.env
+.cache/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dependency-resolution.json

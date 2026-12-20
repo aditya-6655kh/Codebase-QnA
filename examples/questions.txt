@@ -1,0 +1,11 @@
+# Public demo repository: https://github.com/pallets/itsdangerous
+How does Signer derive a signing key?
+How does Signer detect an invalid signature?
+How does Serializer serialize and sign a payload?
+How does Serializer load and validate a signed payload?
+What does loads_unsafe return when signature validation fails?
+How does TimestampSigner add a timestamp to a signature?
+How does TimestampSigner enforce max_age?
+How does the URL safe serializer decide whether to compress data?
+How does URLSafeSerializerMixin decode a compressed payload?
+How are fallback signers used when loading a payload?
