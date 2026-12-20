@@ -1,120 +1,174 @@
-# Phase 1: codebase Q&A CLI
-Working directory: `C:\Users\Aditya\codex projects\codebase qna bot` (outside OneDrive).
+# Codebase Q&A
 
-```powershell
-Set-Location -LiteralPath 'C:\Users\Aditya\codex projects\codebase qna bot'
+Ask questions about a Python GitHub repository in your terminal and get answers that cite the exact files and lines they came from. Every citation is a GitHub permalink pinned to the indexed commit.
+
+```text
+$ python main.py ask "How does TimestampSigner enforce max_age?"
+
+<answer text, citing sources inline as [1], [2] ...>
+
+[1] src/itsdangerous/timed.py L<start>-L<end>
+    https://github.com/pallets/itsdangerous/blob/<commit>/src/itsdangerous/timed.py#L<start>-L<end>
 ```
 
-The virtual environment was recreated at this location; use its `.venv\Scripts\python.exe`. The original OneDrive folder is retained as a backup. Open this new folder in Codex for future work.
+The project comes with a retrieval benchmark: 40 labelled questions over two repositories. It compares chunking and retrieval strategies, so design choices rest on measurements and not on guesses.
 
-Index a small public GitHub repository containing Python, then ask questions in the terminal. Answers use stored source coordinates and commit-pinned GitHub links. Phase 1 supplies the chat CLI. Phase 2 adds a separate retrieval evaluation harness; API, UI, queue, and incremental indexing remain outside the implemented scope.
+## Results
 
-## Phase 2
+Retrieval quality on the 40-question development set (30 questions on ItsDangerous, 10 on Blinker). A hit means a retrieved chunk in the correct file fully contains a labelled evidence span.
 
-See [eval/README.md](eval/README.md) for the 40-question, two-repository benchmark and reproduction commands. [Baseline results](eval/results/baseline.md) compare fixed windows, AST vectors, hybrid retrieval, and learned reranking. The reranker is used only in evaluation; chat keeps its Phase 1 behavior.
+| Variant | Chunking | Retrieval | Hit@1 | Hit@3 | Hit@5 | Hit@10 | MRR@10 |
+|---|---|---|---:|---:|---:|---:|---:|
+| naive_vector | Fixed 50-line windows | Vector | 0.175 | 0.450 | 0.600 | 0.750 | 0.345 |
+| **ast_vector** | **Tree-sitter AST** | **Vector** | **0.375** | **0.625** | **0.825** | **0.900** | **0.535** |
+| ast_hybrid | Tree-sitter AST | Vector + full-text, RRF | 0.225 | 0.525 | 0.725 | 0.875 | 0.416 |
+| ast_hybrid_reranked | Tree-sitter AST | Hybrid + cross-encoder | 0.325 | 0.625 | 0.700 | 0.875 | 0.493 |
 
-## Setup (PowerShell)
+What the numbers show:
 
-Use Python 3.14 and Git. Package versions, including transitive dependencies, are pinned in `requirements.lock` to the explicitly approved dependency resolution.
+- **Chunking along syntax beats fixed windows by a wide margin.** Splitting code at functions, methods and classes raised Hit@5 from 0.60 to 0.825.
+- **Hybrid retrieval did not help on this set.** Adding Postgres full-text search through reciprocal rank fusion lowered Hit@5. A likely cause is that the lexical query ORs every word of the question, including words like "how" and "does", which the `simple` dictionary does not drop. This is still being tested.
+- **A general passage reranker does not carry over cleanly to code.** The MS MARCO cross-encoder improved hybrid Hit@1 but lowered Hit@5.
 
-```powershell
-py -3.14 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.lock
-Copy-Item .env.example .env
+The reranker exists only in the benchmark. The chat CLI uses plain hybrid retrieval.
+
+Nothing was tuned after seeing these results. The set is small and was written for development, so read it as a comparison between variants, not as a claim about unseen repositories. See [eval/README.md](eval/README.md) for the full method and its limitations.
+
+## How it works
+
+```text
+GitHub URL ─► clone (pinned commit) ─► filter .py files ─► Tree-sitter chunks
+                                                               │
+                                              BGE-small embeddings (local)
+                                                               ▼
+                                   PostgreSQL: pgvector(384) + tsvector
+                                                               │
+question ─► embed ─► vector top-30 ┐                           │
+          └─► full-text top-30 ────┴─► RRF fusion ─► top 6 + structural context
+                                                               ▼
+                                LLM answer with source IDs ─► validated citations
 ```
 
-Edit `.env` with your actual API key. The configured provider is Groq, with base URL `https://api.groq.com/openai/v1` and model `openai/gpt-oss-120b`. The provider interface uses HTTPS chat completions with Python's standard library; no provider SDK is installed. `.env` accepts literal `KEY=value` entries and matching quotes, without shell execution or variable expansion; existing environment variables take precedence.
+**Chunking along syntax.** Tree-sitter extracts functions, async and decorated functions, and classes, keeping the original source lines. Small classes stay whole. Larger classes are split into a header, methods with qualified names (`Signer.unsign`), and body statements, so no full-class chunk is duplicated. Files that fail to parse fall back to a single file-level chunk.
 
-Start Docker Desktop, then create a local PostgreSQL 17 database with pgvector:
+**One database.** PostgreSQL holds source metadata, 384-dimension embeddings and a generated `tsvector` column. The repositories are small, so search uses exact cosine-distance scans and avoids tuning an approximate index. Re-indexing replaces a repository's chunks in a single transaction, and only after parsing and embedding succeed.
 
-```powershell
-docker compose -p codebase-qa-phase1 up -d --wait
-.\.venv\Scripts\python.exe main.py init-db
+**Local embeddings.** `BAAI/bge-small-en-v1.5` runs locally and uses its retrieval instruction on queries. Functions longer than the model's input window are embedded as overlapping token windows, then mean-pooled into one vector per chunk. This keeps the whole function covered, though small details in very long functions can get diluted.
+
+**Hybrid retrieval.** Vector and full-text search each return up to 30 candidates, merged with reciprocal rank fusion (`sum 1 / (60 + rank)`). The lexical side uses Postgres's own `ts_rank_cd` ranking, not BM25. The answer context begins with the top 6 fused hits, then adds same-file imports and the enclosing class.
+
+**Citations the model cannot fake.** The LLM receives sources with fixed IDs and numbered lines and cites by ID only. The answer is held back until every cited ID is checked against the sources supplied. Unknown IDs are rejected, and valid IDs are replaced with file and line ranges and commit-pinned links. The model never writes file paths or line numbers itself.
+
+**Multi-turn chat.** `chat` keeps the last four exchanges and rewrites follow-up questions into standalone queries before retrieval.
+
+## Quickstart
+
+Requirements: Python 3.14, Git, Docker, and an API key for an OpenAI-compatible chat endpoint (Groq is configured by default).
+
+```bash
+python3.14 -m venv .venv
+source .venv/bin/activate            # Windows: .venv\Scripts\activate
+pip install -r requirements.lock
+cp .env.example .env                 # then set LLM_API_KEY
+
+docker compose up -d --wait          # Postgres 17 + pgvector on 127.0.0.1:5433
+python main.py init-db
 ```
 
-The development database listens only on localhost port 5433 and persists in a Docker volume. Alternatively, set `DATABASE_URL` to an existing database with permission to create the `vector` extension and tables. `docker compose -p codebase-qa-phase1 stop` stops this database without deleting its contents.
+Index a repository and ask questions:
 
-## Index and ask
-
-```powershell
-.\.venv\Scripts\python.exe main.py index https://github.com/pallets/itsdangerous
-.\.venv\Scripts\python.exe main.py ask "How does TimestampSigner enforce max_age?"
-.\.venv\Scripts\python.exe main.py chat
+```bash
+python main.py index https://github.com/pallets/itsdangerous
+python main.py ask "How does Signer detect an invalid signature?"
+python main.py chat                  # /clear resets history, /exit quits
 ```
 
-`chat` remembers the last four exchanges and rewrites follow-ups into standalone retrieval queries. Use `/clear` to reset history and `/exit` to quit. If more than one repository is indexed, supply `--repo-id UUID` to choose one.
+If more than one repository is indexed, pass `--repo-id UUID`. To answer a file of questions and save the transcript:
 
-Run the ten included independent demo questions and save the real responses:
-
-```powershell
-.\.venv\Scripts\python.exe main.py questions examples/questions.txt --output .cache/ten-answers.json
+```bash
+python main.py questions examples/questions.txt --output .cache/answers.json
 ```
 
-Add `--follow-ups` only for a question file intended as one conversation. This command produces an answer transcript, not retrieval quality metrics or labeled evaluation data; those belong to Phase 2. The hosted provider receives retrieved source excerpts and questions; chat rewriting also sends recent question/answer history.
+Questions in the file are answered independently. Add `--follow-ups` only when the file is meant to be one conversation. The transcript records answers, not retrieval metrics.
 
-The first index downloads the language pack's Python grammar and `BAAI/bge-small-en-v1.5` model into `.cache/`. Subsequent runs reuse them. `EMBEDDING_DEVICE=auto` uses CUDA when the installed approved torch wheel supports it and otherwise uses CPU; `cuda` explicitly fails if unavailable. The PyPI wheel's CUDA support is checked at runtime, and no alternative wheel or extra package is installed automatically.
+On the first run, the Python grammar and the embedding model are downloaded into `.cache/`.
 
-## Approved layout
+**Privacy:** the LLM provider receives your questions and the retrieved source excerpts. In `chat`, it also receives recent question-and-answer history so follow-ups can be rewritten.
+
+## Configuration
+
+Set in `.env`. Variables already in the environment take precedence.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DATABASE_URL` | `postgresql://codebase_qa:codebase_qa@127.0.0.1:5433/codebase_qa` | Postgres with the `vector` extension |
+| `LLM_BASE_URL` | `https://api.groq.com/openai/v1` | Any OpenAI-compatible chat completions endpoint |
+| `LLM_MODEL` | `openai/gpt-oss-120b` | Answer model |
+| `LLM_API_KEY` | | Your key |
+| `EMBEDDING_DEVICE` | `auto` | `auto` uses CUDA if the installed torch supports it, otherwise CPU. `cuda` fails if it isn't available |
+| `EMBEDDING_CACHE` | `.cache/models` | Where model weights are stored |
+
+The LLM client uses only the Python standard library, with no provider SDK, and sends an explicit User-Agent (Groq required one). Rate-limit (HTTP 429) responses are retried up to three times, following `Retry-After` with each wait capped at 60 seconds. If the model's answer fails citation checks, it gets one formatting retry, which is validated just as strictly.
+
+All package versions, including transitive ones, are pinned in `requirements.lock`. The pinned torch wheel from PyPI is CPU-only, so embeddings currently run on CPU.
+
+## Reproducing the benchmark
+
+Clone the two repositories listed in `eval/questions.json` and check out their exact `commit_sha` values. Then run:
+
+```bash
+python evaluate.py --repo itsdangerous=path/to/itsdangerous --repo blinker=path/to/blinker
+```
+
+The runner refuses a wrong commit, a dirty checkout, evidence text that has changed, or a missing repository. It indexes into temporary tables, so the chat index is left untouched. Results are written to `eval/results/baseline.json` (per-question top-10 chunks, metrics, configuration, dataset hash) and `baseline.md`.
+
+## Tests
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The tests cover file filtering, AST spans, decorators, qualified names, CRLF and Unicode handling, RRF ranking, citation rejection, follow-up rewriting, and evaluation metrics. To include the PostgreSQL integration test (both retrieval branches, repository isolation, transactional rollback), point `TEST_DATABASE_URL` at a scratch database. The test creates temporary rows and removes them afterward.
+
+Last full run (5 November 2026, Windows): all 32 tests passed, including the PostgreSQL integration test, and `pip check` was clean. ItsDangerous indexed to 303 chunks from 14 Python files at commit `672971d`, and ten live answers completed with citations that were checked against the original source text. This confirms the pipeline runs and citations point to the right lines. It does not measure answer correctness.
+
+Note on Tree-sitter 0.26.0: its line-position accessors crashed natively on some files ([py-tree-sitter #500](https://github.com/tree-sitter/py-tree-sitter/issues/500)). The chunker works around this by computing line numbers from UTF-8 byte offsets and never reading `Point.row` or `Point.column`.
+
+## Limitations
+
+- Python repositories only. Files that are not UTF-8 are skipped.
+- Citation checks prove that a cited span was given to the model, not that every claim in the answer is supported by it.
+- Long functions are cut to fit the context budget (16,000 characters in total, 4,000 per source), so lines near the end of a function can be missed.
+- Nested functions stay inside their enclosing function's chunk.
+- Definitions inside module-level control flow (for example `if TYPE_CHECKING:`) stay inside their enclosing statement.
+- The benchmark is a small development set, not a held-out test.
+
+## Project layout
 
 ```text
 src/
-  ingestion/clone.py, filter.py
-  chunking/parser.py, chunker.py
-  retrieval/embedder.py, search.py, fusion.py
-  database.py, models.py, answer.py, cli.py
-  config.py, llm.py
+  ingestion/    clone.py, filter.py         clone at a commit, select Python files
+  chunking/     parser.py, chunker.py       Tree-sitter AST chunks
+  retrieval/    embedder.py, search.py, fusion.py
+  evaluation/   metrics.py                  Hit@k, MRR
+  answer.py     context building, citation checks
+  llm.py        OpenAI-compatible HTTPS client
+  database.py, models.py, cli.py, config.py
 sql/schema.sql
-tests/
-examples/questions.txt
-main.py
-.env.example
-pyproject.toml
-requirements.lock
-compose.yaml
+eval/           questions.json, results/
+evaluate.py     benchmark runner
+main.py         CLI entry point
 ```
 
-## Design decisions
+## Roadmap
 
-**Semantic chunks.** Tree-sitter extracts functions, decorated/async functions, and classes from original source lines. Short classes stay whole; larger classes use a contiguous header, individual methods with qualified names, and separate body statements, avoiding a duplicate full-class chunk. Nested functions remain within their enclosing function, while malformed Python becomes a truthful file-level fallback.
+Implemented: the terminal chat with citations (Phase 1) and the retrieval benchmark (Phase 2).
 
-**Exact source identity.** The approved frozen `CodeChunk`, `SearchHit`, and `Citation` models preserve their fields, and the two approved database tables retain their schemas. Chunk hashes include repository, path, symbol, line span, and content; citations pin the clone's commit rather than its moving default branch. All line numbers are 1-based and inclusive, with CRLF source text preserved.
+Planned, not yet built:
 
-**One database.** PostgreSQL stores source metadata, `vector(384)` embeddings, and generated `tsvector` content, with the approved GIN and repository indexes. Small repositories use exact cosine-distance scans, avoiding approximate-index tuning at this stage. Reindexing an existing URL replaces its chunks in one transaction only after parsing and embeddings succeed; no commit-diff logic is implemented.
-
-**Hybrid retrieval.** Vector cosine similarity and native full-text `ts_rank_cd` each contribute up to 30 candidates, merged using `sum(1 / (60 + rank))` with 1-based ranks. Lexical terms are combined with OR for recall; this is native PostgreSQL full-text ranking, not BM25. The default answer context starts with six fused hits and adds same-file imports and enclosing-class context.
-
-**Local embeddings.** BGE-small-en-v1.5 produces normalized 384-dimensional vectors and uses its retrieval instruction on queries. Symbols exceeding its input window are embedded as overlapping token windows, then mean-pooled and normalized to retain one vector per semantic chunk. Pooling preserves coverage without pretending that oversized functions fit the model context, though fine-grained details can still be diluted.
-
-**Grounded citations.** The model receives fixed source IDs and numbered source lines, never responsibility for constructing source locations. Output is buffered until unknown/missing source IDs are rejected, then IDs are replaced with file/line citations and commit-pinned permalinks; Phase 1 does not stream unvalidated tokens. Context is bounded to 16,000 characters with up to 4,000 per source, using only complete lines and adjusting cited end lines to the excerpt actually supplied.
-
-**Measurable limitations.** Citation validation proves the referenced span was provided, not that every claim is supported; semantic entailment and retrieval quality still require the Phase 2 evaluation set. Context prefixes can miss relevant lines near the end of long functions, non-UTF-8 Python files are skipped, and definitions inside module control-flow statements remain inside their containing statement. The demo's questions exercise behavior but do not establish hit-rate numbers.
-
-## Verification
-
-```powershell
-.\.venv\Scripts\python.exe -m pip check
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
-```
-
-The ordinary suite covers file filtering, AST spans, decorators, qualified names, CRLF and Unicode lines, RRF ranking, citation rejection, source excerpts, follow-up rewriting, and mocked answer orchestration. The first parser test may download the Python grammar if it is not cached.
-
-To include the real database integration test, point `TEST_DATABASE_URL` to a scratch database (the local development database is suitable):
-
-```powershell
-$env:TEST_DATABASE_URL = "postgresql://codebase_qa:codebase_qa@127.0.0.1:5433/codebase_qa"
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
-```
-
-The integration test creates temporary repository rows and removes them afterward. It checks both retrieval branches, repository isolation, structural context, atomic rollback after an insertion failure, and successful replacement of an index.
-
-## Verification status — 5 November 2026
-
-All 32 tests passed, including PostgreSQL/pgvector integration, repeated parsing of a 1,200-line file in a fault-handler subprocess, Groq headers, bounded rate-limit retries, and citation formatting. The approved dependencies pass `pip check`; no dependency versions were changed during repair.
-
-The project is now at `C:\Users\Aditya\codex projects\codebase qna bot`, with a newly created virtual environment and the existing API key and model cache preserved. The OneDrive copy remains a backup. Local database connections use `127.0.0.1` to avoid Windows localhost/IPv6 delays.
-
-The native crash was isolated to Tree-sitter 0.26.0 line-position accessors, consistent with [upstream issue #500](https://github.com/tree-sitter/py-tree-sitter/issues/500). The chunker now derives exact line numbers from UTF-8 byte offsets and never accesses `Point.row` or `Point.column`. The scanner uses an open-file size check and skips directory junctions.
-
-The public itsdangerous repository was indexed successfully: 14 Python files, 303 chunks, commit `672971d66a2ef9f85151e53283113f33d642dabd`. Ten live Groq answers completed with citations; their combined transcript is `.cache/ten-answers.json`. Citation metadata was checked against the stored chunks and exact original source text. This verifies execution and citation coordinates, not semantic correctness or retrieval hit rate.
-
-Groq requires an explicit application User-Agent in this environment. HTTP 429 responses now get up to three retries with Retry-After delays capped at 60 seconds per wait. Citation formatting allows grouped IDs and bracket/line decorations, discards model-supplied coordinates, and still rejects unknown IDs; one failed answer can receive a strictly validated formatting retry. Terminal output uses UTF-8. Embeddings currently use the approved CPU-only torch wheel.
+- Fix the lexical query (remove stopwords, weight the fusion) and re-measure hybrid retrieval
+- Held-out questions on a third repository
+- HTTP API (`/index`, `/ask`)
+- Web UI
+- Background indexing queue
+- Incremental re-indexing from commit diffs
