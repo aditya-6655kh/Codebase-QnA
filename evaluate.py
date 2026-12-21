@@ -17,7 +17,7 @@ from src.ingestion.filter import python_files
 from src.chunking.chunker import chunk_python
 from src.database import connection, replace_repository, as_chunk, CHUNK_COLUMNS
 from src.retrieval.embedder import Embedder, MODEL_NAME
-from src.retrieval.search import search
+from src.retrieval.search import search, LEXICAL_WEIGHT, STOPWORDS
 from src.evaluation.metrics import score, summarize
 
 RERANKER = 'cross-encoder/ms-marco-MiniLM-L6-v2'
@@ -109,6 +109,15 @@ def run(args):
                         (repo.id, queries[q['id']], args.candidates)).fetchall()]
                     variants = [(strategy+'_vector', vector, time.perf_counter()-tick)]
                     if strategy == 'ast':
+                        # Ablations: the original query (every word ORed, equal weights),
+                        # stopwords removed only, then the current default (also weighted).
+                        for variant, settings in (
+                                ('ast_hybrid_original', {'drop_stopwords': False, 'lexical_weight': 1.0}),
+                                ('ast_hybrid_stopwords', {'drop_stopwords': True, 'lexical_weight': 1.0})):
+                            tick = time.perf_counter()
+                            ranked = [h.chunk for h in search(conn, repo.id, q['question'], queries[q['id']],
+                                                             args.candidates, args.candidates, **settings)]
+                            variants.append((variant, ranked, time.perf_counter()-tick))
                         tick = time.perf_counter()
                         hybrid = [h.chunk for h in search(conn, repo.id, q['question'], queries[q['id']],
                                                          args.candidates, args.candidates)]
@@ -130,6 +139,7 @@ def run(args):
               'configuration': {'embedding': MODEL_NAME, 'reranker': RERANKER, 'device': embedder.device,
                   'candidates': args.candidates, 'window_lines': args.window_lines, 'overlap_lines': args.overlap_lines,
                   'reranker_max_length': 512, 'rrf_constant': 60,
+                  'lexical_weight': LEXICAL_WEIGHT, 'stopword_count': len(STOPWORDS),
                   'packages': {p: version(p) for p in ('torch','sentence-transformers','tree-sitter','tree-sitter-language-pack')},
                   'embedding_revision': getattr(embedder.model[0].auto_model.config, '_commit_hash', None),
                   'reranker_revision': getattr(reranker.model.config, '_commit_hash', None)},

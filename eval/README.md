@@ -17,8 +17,10 @@ Results go to `eval/results/baseline.json` and `baseline.md`. Override with `--o
 |---|---|---|
 | naive_vector | Fixed 50-line windows, 10-line overlap | Exact pgvector cosine distance |
 | ast_vector | Phase 1 Tree-sitter chunks | Exact pgvector cosine distance |
-| ast_hybrid | Same AST chunks | PostgreSQL native full-text + vector, RRF constant 60 |
-| ast_hybrid_reranked | Same AST chunks | Same top-30 hybrid pool, CrossEncoder ranking |
+| ast_hybrid_original | Same AST chunks | PostgreSQL native full-text (every question word ORed) + vector, RRF constant 60, equal weights |
+| ast_hybrid_stopwords | Same AST chunks | As above, English stopwords removed from the full-text query |
+| ast_hybrid | Same AST chunks | Stopwords removed, full-text weight 0.5 in RRF (what the chat CLI uses) |
+| ast_hybrid_reranked | Same AST chunks | Same top-30 `ast_hybrid` pool, CrossEncoder ranking |
 
 All variants use the same filtered Python files, BGE-small-en-v1.5 embeddings, queries, repository scope, and labels. This isolates chunking, hybrid retrieval, and reranking in consecutive comparisons. The naive baseline deliberately uses fixed line windows rather than token windows, which preserves directly comparable source coordinates; `--window-lines` and `--overlap-lines` make that choice explicit.
 
@@ -55,3 +57,22 @@ The Phase 2 tests check evidence containment, wrong-file rejection, rank-based m
 | ast_hybrid_reranked | 0.325 | 0.625 | 0.700 | 0.875 | 0.493 |
 
 AST vector retrieval achieved the highest Hit@5 on this development set. Hybrid retrieval reduced it, and the passage reranker improved hybrid Hit@1 while reducing Hit@5 further. No settings or labels were tuned after seeing these results; do not generalize these small-set measurements to unseen repositories. The chat index was checked after the run and still contains its original 303 ItsDangerous chunks.
+
+In that run, `ast_hybrid` was the query now named `ast_hybrid_original`, and the reranker ranked its pool.
+
+## Lexical query fix
+
+Results in `results/lexical_fix.json`, from the same dataset hash, commits and models as the initial run.
+
+| Variant | Hit@1 | Hit@3 | Hit@5 | Hit@10 | MRR@10 |
+|---|---:|---:|---:|---:|---:|
+| naive_vector | 0.175 | 0.450 | 0.600 | 0.750 | 0.345 |
+| ast_vector | 0.375 | 0.625 | 0.825 | 0.900 | 0.535 |
+| ast_hybrid_original | 0.225 | 0.525 | 0.725 | 0.875 | 0.416 |
+| ast_hybrid_stopwords | 0.300 | 0.625 | 0.850 | 0.925 | 0.493 |
+| ast_hybrid | 0.325 | 0.675 | 0.900 | 0.925 | 0.523 |
+| ast_hybrid_reranked | 0.350 | 0.625 | 0.750 | 0.950 | 0.517 |
+
+The first three rows match the initial run exactly, so the environment reproduced. Removing stopwords from the OR query raised hybrid Hit@5 from 0.725 to 0.850. Weighting the full-text side at 0.5 raised it to 0.900. Against `ast_vector`, `ast_hybrid` gains three questions at Hit@5 (blinker-08, itsdangerous-18, itsdangerous-28) and loses none, but trails on Hit@1 and MRR@10. Per repository, Hit@5 is 0.867 on ItsDangerous and 1.000 on Blinker.
+
+The stopword list (`STOPWORDS` in `src/retrieval/search.py`) and the 0.5 weight (`LEXICAL_WEIGHT`) were fixed before this run, and no other weight was tried. Because this set guided the decision to fix the query, it is no longer a clean test of hybrid retrieval. Held-out questions should confirm the gain.

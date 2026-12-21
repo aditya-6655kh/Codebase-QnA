@@ -5,3 +5,6 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 dependency-resolution.json
+WORKLOG.md
+GUIDE.md
+.claude

@@ -20,19 +20,22 @@ Retrieval quality on the 40-question development set (30 questions on ItsDangero
 | Variant | Chunking | Retrieval | Hit@1 | Hit@3 | Hit@5 | Hit@10 | MRR@10 |
 |---|---|---|---:|---:|---:|---:|---:|
 | naive_vector | Fixed 50-line windows | Vector | 0.175 | 0.450 | 0.600 | 0.750 | 0.345 |
-| **ast_vector** | **Tree-sitter AST** | **Vector** | **0.375** | **0.625** | **0.825** | **0.900** | **0.535** |
-| ast_hybrid | Tree-sitter AST | Vector + full-text, RRF | 0.225 | 0.525 | 0.725 | 0.875 | 0.416 |
-| ast_hybrid_reranked | Tree-sitter AST | Hybrid + cross-encoder | 0.325 | 0.625 | 0.700 | 0.875 | 0.493 |
+| ast_vector | Tree-sitter AST | Vector | **0.375** | 0.625 | 0.825 | 0.900 | **0.535** |
+| ast_hybrid_original | Tree-sitter AST | Vector + full-text (every word), RRF | 0.225 | 0.525 | 0.725 | 0.875 | 0.416 |
+| ast_hybrid_stopwords | Tree-sitter AST | Vector + full-text (stopwords removed), RRF | 0.300 | 0.625 | 0.850 | 0.925 | 0.493 |
+| **ast_hybrid** | **Tree-sitter AST** | **Stopwords removed, lexical weight 0.5** | 0.325 | **0.675** | **0.900** | 0.925 | 0.523 |
+| ast_hybrid_reranked | Tree-sitter AST | ast_hybrid + cross-encoder | 0.350 | 0.625 | 0.750 | **0.950** | 0.517 |
 
 What the numbers show:
 
 - **Chunking along syntax beats fixed windows by a wide margin.** Splitting code at functions, methods and classes raised Hit@5 from 0.60 to 0.825.
-- **Hybrid retrieval did not help on this set.** Adding Postgres full-text search through reciprocal rank fusion lowered Hit@5. A likely cause is that the lexical query ORs every word of the question, including words like "how" and "does", which the `simple` dictionary does not drop. This is still being tested.
-- **A general passage reranker does not carry over cleanly to code.** The MS MARCO cross-encoder improved hybrid Hit@1 but lowered Hit@5.
+- **The first hybrid query was broken by filler words.** It ORed every word of the question, and the `simple` dictionary keeps words like "how" and "does", so nearly every chunk matched. Removing English stopwords raised hybrid Hit@5 from 0.725 to 0.850. Halving the full-text side's weight in the fusion raised it to 0.900.
+- **Fixed hybrid retrieval now beats vector search at Hit@3 and Hit@5**, gaining three questions at Hit@5 and losing none. Vector search alone still has slightly better Hit@1 and MRR.
+- **A general passage reranker does not carry over cleanly to code.** The MS MARCO cross-encoder raised Hit@1 and Hit@10 but lowered Hit@5.
 
-The reranker exists only in the benchmark. The chat CLI uses plain hybrid retrieval.
+The reranker exists only in the benchmark. The chat CLI uses `ast_hybrid`.
 
-Nothing was tuned after seeing these results. The set is small and was written for development, so read it as a comparison between variants, not as a claim about unseen repositories. See [eval/README.md](eval/README.md) for the full method and its limitations.
+The stopword list and the 0.5 weight were chosen before the re-run, and only one weight was tried. The first four rows reproduce the original baseline exactly. The set is still small and was written for development, so read it as a comparison between variants, not as a claim about unseen repositories. The held-out set on the roadmap is what will test these choices. See [eval/README.md](eval/README.md) for the full method and its limitations.
 
 ## How it works
 
@@ -44,7 +47,7 @@ GitHub URL ─► clone (pinned commit) ─► filter .py files ─► Tree-sitt
                                    PostgreSQL: pgvector(384) + tsvector
                                                                │
 question ─► embed ─► vector top-30 ┐                           │
-          └─► full-text top-30 ────┴─► RRF fusion ─► top 6 + structural context
+          └─► full-text top-30 ────┴─► weighted RRF ─► top 6 + structural context
                                                                ▼
                                 LLM answer with source IDs ─► validated citations
 ```
@@ -55,7 +58,7 @@ question ─► embed ─► vector top-30 ┐                           │
 
 **Local embeddings.** `BAAI/bge-small-en-v1.5` runs locally and uses its retrieval instruction on queries. Functions longer than the model's input window are embedded as overlapping token windows, then mean-pooled into one vector per chunk. This keeps the whole function covered, though small details in very long functions can get diluted.
 
-**Hybrid retrieval.** Vector and full-text search each return up to 30 candidates, merged with reciprocal rank fusion (`sum 1 / (60 + rank)`). The lexical side uses Postgres's own `ts_rank_cd` ranking, not BM25. The answer context begins with the top 6 fused hits, then adds same-file imports and the enclosing class.
+**Hybrid retrieval.** Vector and full-text search each return up to 30 candidates, merged with weighted reciprocal rank fusion (`sum weight / (60 + rank)`, weight 1.0 for vector and 0.5 for full-text). The full-text query ORs the question's words after dropping English stopwords, and uses Postgres's own `ts_rank_cd` ranking, not BM25. The answer context begins with the top 6 fused hits, then adds same-file imports and the enclosing class.
 
 **Citations the model cannot fake.** The LLM receives sources with fixed IDs and numbered lines and cites by ID only. The answer is held back until every cited ID is checked against the sources supplied. Unknown IDs are rejected, and valid IDs are replaced with file and line ranges and commit-pinned links. The model never writes file paths or line numbers itself.
 
@@ -117,10 +120,10 @@ All package versions, including transitive ones, are pinned in `requirements.loc
 Clone the two repositories listed in `eval/questions.json` and check out their exact `commit_sha` values. Then run:
 
 ```bash
-python evaluate.py --repo itsdangerous=path/to/itsdangerous --repo blinker=path/to/blinker
+python evaluate.py --repo itsdangerous=path/to/itsdangerous --repo blinker=path/to/blinker --output eval/results/lexical_fix.json
 ```
 
-The runner refuses a wrong commit, a dirty checkout, evidence text that has changed, or a missing repository. It indexes into temporary tables, so the chat index is left untouched. Results are written to `eval/results/baseline.json` (per-question top-10 chunks, metrics, configuration, dataset hash) and `baseline.md`.
+The runner refuses a wrong commit, a dirty checkout, evidence text that has changed, or a missing repository. It indexes into temporary tables, so the chat index is left untouched. Each run writes a JSON report (per-question top-10 chunks, metrics, configuration, dataset hash) and a matching `.md` table. The table above comes from `eval/results/lexical_fix.json`. `baseline.json` holds the original run, before the lexical fix, and is the default output path, so pass `--output` to keep it.
 
 ## Tests
 
@@ -162,11 +165,10 @@ main.py         CLI entry point
 
 ## Roadmap
 
-Implemented: the terminal chat with citations (Phase 1) and the retrieval benchmark (Phase 2).
+Implemented: the terminal chat with citations (Phase 1), the retrieval benchmark (Phase 2), and the lexical query fix (stopwords removed, weighted fusion), re-measured on the benchmark.
 
 Planned, not yet built:
 
-- Fix the lexical query (remove stopwords, weight the fusion) and re-measure hybrid retrieval
 - Held-out questions on a third repository
 - HTTP API (`/index`, `/ask`)
 - Web UI
