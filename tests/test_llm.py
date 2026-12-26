@@ -1,7 +1,8 @@
 import io
 import json
 import unittest
-from unittest.mock import patch
+from http.client import IncompleteRead, RemoteDisconnected
+from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
 
 from src.llm import HostedLLM
@@ -33,6 +34,19 @@ class HostedLLMTests(unittest.TestCase):
         request = open_url.call_args.args[0]
         self.assertEqual(request.get_header("User-agent"), "codebase-qa/0.1")
         self.assertEqual(request.full_url, "https://api.groq.com/openai/v1/chat/completions")
+
+    def test_dropped_connections_become_readable_errors(self):
+        for error in [TimeoutError("read timed out"), RemoteDisconnected("closed"), ConnectionResetError()]:
+            with self.subTest(error=error), patch("src.llm.urlopen", side_effect=error):
+                with self.assertRaisesRegex(ValueError, "LLM provider"):
+                    HostedLLM("https://example.com/v1", "model", "test").complete([])
+
+    def test_response_cut_off_mid_body_becomes_readable_error(self):
+        response = MagicMock()
+        response.__enter__.return_value.read.side_effect = IncompleteRead(b"{")
+        with patch("src.llm.urlopen", return_value=response):
+            with self.assertRaisesRegex(ValueError, "LLM provider"):
+                HostedLLM("https://example.com/v1", "model", "test").complete([])
 
     def test_empty_provider_text_is_rejected(self):
         payload = {"choices": [{"message": {"content": None}}]}

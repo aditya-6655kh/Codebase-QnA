@@ -19,12 +19,28 @@ CREATE TABLE IF NOT EXISTS code_chunks (
     end_line INTEGER NOT NULL,
     content TEXT NOT NULL,
     embedding VECTOR(384),
-    search_vector TSVECTOR GENERATED ALWAYS AS (
-        to_tsvector('simple', content)
-    ) STORED,
     CHECK (start_line >= 1),
     CHECK (end_line >= start_line)
 );
+
+-- PostgreSQL's parser keeps self.sign, a/b.py and <x> as single tokens, which hides the
+-- names inside them. Splitting on non-word characters matches lexical_query() in search.py.
+-- Databases created before this: drop the old column (and its index) so it is rebuilt once.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_attrdef d
+        JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+        WHERE d.adrelid = 'code_chunks'::regclass AND a.attname = 'search_vector'
+          AND pg_get_expr(d.adbin, d.adrelid) NOT LIKE '%regexp_replace%'
+    ) THEN
+        ALTER TABLE code_chunks DROP COLUMN search_vector;
+    END IF;
+END $$;
+
+ALTER TABLE code_chunks ADD COLUMN IF NOT EXISTS search_vector TSVECTOR GENERATED ALWAYS AS (
+    to_tsvector('simple', regexp_replace(content, '\W+', ' ', 'g'))
+) STORED;
 
 CREATE INDEX IF NOT EXISTS idx_chunks_fts ON code_chunks USING GIN(search_vector);
 CREATE INDEX IF NOT EXISTS idx_chunks_repo ON code_chunks(repo_id);

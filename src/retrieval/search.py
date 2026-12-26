@@ -31,6 +31,7 @@ will with within without would you your
 def lexical_query(question: str, drop_stopwords: bool = True) -> str:
     # OR preserves recall when a natural-language query contains many absent words.
     # PostgreSQL's simple dictionary keeps code identifiers; no claim of BM25.
+    # Same split as search_vector in schema.sql: self.sign is the words self and sign.
     tokens = dict.fromkeys(re.findall(r"\w+", question.lower(), re.UNICODE))
     if drop_stopwords:
         tokens = [t for t in tokens if t not in STOPWORDS]
@@ -39,21 +40,24 @@ def lexical_query(question: str, drop_stopwords: bool = True) -> str:
 
 def search(conn, repo_id: str, question: str, query_embedding,
            top_k: int = 6, candidates: int = 30,
-           lexical_weight: float = LEXICAL_WEIGHT, drop_stopwords: bool = True):
+           lexical_weight: float = LEXICAL_WEIGHT, drop_stopwords: bool = True,
+           docs: bool = False):
+    """Search code by default, or only README/documentation sections with docs=True."""
     vector = np.asarray(query_embedding, dtype=np.float32)
     if vector.shape != (384,) or not np.isfinite(vector).all():
         raise ValueError("Query embedding must be a finite 384d vector.")
     vector_rows = conn.execute(
         "SELECT " + CHUNK_COLUMNS + " FROM code_chunks WHERE repo_id=%s "
+        "AND (language <> 'python') = %s "
         "AND embedding IS NOT NULL ORDER BY embedding <=> %s, id LIMIT %s",
-        (repo_id, vector, candidates),
+        (repo_id, docs, vector, candidates),
     ).fetchall()
     query = lexical_query(question, drop_stopwords)
     lexical_rows = conn.execute(
         "SELECT " + CHUNK_COLUMNS + " FROM code_chunks, to_tsquery('simple', %s) AS q "
-        "WHERE repo_id=%s AND search_vector @@ q "
+        "WHERE repo_id=%s AND (language <> 'python') = %s AND search_vector @@ q "
         "ORDER BY ts_rank_cd(search_vector, q) DESC, id LIMIT %s",
-        (query, repo_id, candidates),
+        (query, repo_id, docs, candidates),
     ).fetchall() if query else []
     return reciprocal_rank_fusion([as_chunk(r) for r in vector_rows],
                                   [as_chunk(r) for r in lexical_rows],

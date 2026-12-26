@@ -4,6 +4,7 @@ import os
 import sys
 import time
 from email.utils import parsedate_to_datetime
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
@@ -61,6 +62,9 @@ class HostedLLM:
                 raise ValueError(f"LLM request failed (HTTP {exc.code}); check provider settings.") from None
             except URLError:
                 raise ValueError("Cannot reach the configured LLM provider.") from None
+            except (OSError, HTTPException):
+                # Timeouts and dropped connections while reading are not URLErrors.
+                raise ValueError("Connection to the LLM provider timed out or was lost. Try again.") from None
         try:
             answer = result["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError):

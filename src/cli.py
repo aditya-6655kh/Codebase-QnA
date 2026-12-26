@@ -18,7 +18,7 @@ def make_parser():
         p = sub.add_parser(command, help={"ask": "Answer one question", "chat": "Interactive multi-turn Q&A",
                                          "questions": "Run a terminal question list (not an eval harness)"}[command])
         p.add_argument("--repo-id")
-        p.add_argument("--top-k", type=int, default=6)
+        p.add_argument("--top-k", type=int, default=6, help="Code chunks to supply; up to 3 docs sections are added")
         if command == "ask":
             p.add_argument("question")
         if command == "questions":
@@ -44,8 +44,9 @@ def run(args):
     cache = os.environ.get("EMBEDDING_CACHE", ".cache/models")
     if args.command == "index":
         from src.chunking.chunker import chunk_python
+        from src.chunking.documents import chunk_document, embedding_text
         from src.ingestion.clone import clone_repo
-        from src.ingestion.filter import python_files
+        from src.ingestion.filter import doc_files, python_files
 
         if args.max_file_bytes < 1:
             raise ValueError("--max-file-bytes must be positive.")
@@ -53,16 +54,23 @@ def run(args):
         with connection(dsn) as conn:
             conn.execute("SELECT 1 FROM code_chunks LIMIT 1")
         repo, root = clone_repo(args.url, args.cache_dir)
-        chunks, count = [], 0
-        for path, source in python_files(root, args.max_file_bytes):
+        chunks, count, doc_count, skipped = [], 0, 0, set()
+        for path, source in python_files(root, args.max_file_bytes, skipped):
             chunks.extend(chunk_python(repo.id, path, source))
             count += 1
+        if skipped:
+            print("Skipped as generated or third-party: " + ", ".join(sorted(skipped)), flush=True)
         if not chunks:
             raise ValueError("No eligible Python source was found; existing index was preserved.")
-        print(f"Parsed {count} Python files into {len(chunks)} chunks at {repo.commit_sha}.", flush=True)
+        code_chunks = len(chunks)
+        for path, source in doc_files(root, args.max_file_bytes):
+            chunks.extend(chunk_document(repo.id, path, source))
+            doc_count += 1
+        print(f"Parsed {count} Python files into {code_chunks} chunks and {doc_count} documentation files "
+              f"into {len(chunks) - code_chunks} sections at {repo.commit_sha}.", flush=True)
         embedder = Embedder(device, cache)
         print(f"Embedding on {embedder.device}...", flush=True)
-        vectors = embedder.documents([c.content for c in chunks])
+        vectors = embedder.documents([embedding_text(c) for c in chunks])
         with connection(dsn) as conn:
             replace_repository(conn, repo, chunks, vectors)
         print(f"Indexed repository {repo.id}\nClone: {root}")
@@ -99,13 +107,27 @@ def run(args):
                      if q.strip() and not q.lstrip().startswith("#")]
         if not questions:
             raise ValueError("Question file is empty.")
+        if args.output:
+            # Fail now, not after paying for every answer. Appending never truncates.
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.open("a", encoding="utf-8").close()
+        failed = 0
         try:
             for index, question in enumerate(questions, 1):
                 print(f"\n[{index}/{len(questions)}] {question}", flush=True)
-                answer(question, args.follow_ups)
+                try:
+                    answer(question, args.follow_ups)
+                except ValueError as exc:
+                    failed += 1
+                    print(f"Error: {exc}", file=sys.stderr, flush=True)
+                    transcript.append({"question": question, "standalone_query": None, "answer": None,
+                                       "citations": [], "repository": asdict(repo), "error": str(exc)})
         finally:
             if args.output:
                 args.output.write_text(json.dumps(transcript, indent=2, ensure_ascii=False), encoding="utf-8")
+        if failed:
+            print(f"{failed} of {len(questions)} questions failed.", file=sys.stderr)
+            return 1
     else:
         print("Ask about the repository. Type /exit to quit, /clear to reset history.")
         while True:

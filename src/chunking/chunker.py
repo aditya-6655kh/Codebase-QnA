@@ -6,6 +6,22 @@ from bisect import bisect_right
 from src.chunking.parser import parse_python
 from src.models import CodeChunk
 
+# Unparsable regions become windows small enough for the model to see whole.
+FALLBACK_LINES = 50
+FALLBACK_CHARS = 3000
+
+
+def intact_statements(root, line_starts):
+    """Error-free statements at column 0 of a file that tree-sitter could not fully parse."""
+    starts, stack = set(line_starts), [root]
+    while stack:
+        for node in stack.pop().named_children:
+            if node.has_error:
+                stack.append(node)
+            # Indented nodes are pieces of a broken block, not top-level code.
+            elif node.start_byte in starts and node.type.endswith(("_statement", "_definition", "comment")):
+                yield node
+
 
 def chunk_python(repo_id: str, file_path: str, source: str,
                  short_class_lines: int = 60) -> list[CodeChunk]:
@@ -14,7 +30,7 @@ def chunk_python(repo_id: str, file_path: str, source: str,
     source_bytes = source.encode("utf-8")
     line_starts = [0] + [index + 1 for index, byte in enumerate(source_bytes) if byte == 10]
     tree = parse_python(source)
-    chunks = []
+    chunks, seen = [], set()
 
     def emit(start, end, kind, symbol=None, parent=None):
         content = "".join(lines[start - 1:end])
@@ -22,7 +38,12 @@ def chunk_python(repo_id: str, file_path: str, source: str,
             return
         identity = json.dumps([repo_id, file_path, kind, symbol, start, end, content],
                               ensure_ascii=False).encode("utf-8")
-        chunks.append(CodeChunk(hashlib.sha256(identity).hexdigest(), repo_id,
+        chunk_id = hashlib.sha256(identity).hexdigest()
+        # "x = 1  # note" and "a; b" are sibling nodes on one line: same span, same chunk.
+        if chunk_id in seen:
+            return
+        seen.add(chunk_id)
+        chunks.append(CodeChunk(chunk_id, repo_id,
                                 file_path, "python", kind, symbol, parent,
                                 start, end, content))
 
@@ -66,8 +87,22 @@ def chunk_python(repo_id: str, file_path: str, source: str,
             visit(child, symbol, True)
 
     if tree.root_node.has_error:
-        # Keep a truthful source span for malformed Python; never invent AST metadata.
-        emit(1, len(lines), "fallback")
+        # One syntax error, or syntax newer than the grammar, must not flatten the whole
+        # file. Everything outside intact statements keeps a truthful span, without metadata.
+        for node in intact_statements(tree.root_node, line_starts):
+            visit(node)
+        covered = {n for c in chunks for n in range(c.start_line, c.end_line + 1)}
+        start, size = None, 0
+        for number in range(1, len(lines) + 2):
+            free = number <= len(lines) and number not in covered
+            length = len(lines[number - 1]) if free else 0
+            if start and (not free or number - start >= FALLBACK_LINES or size + length > FALLBACK_CHARS):
+                emit(start, number - 1, "fallback")
+                start = None
+            if free and start is None and lines[number - 1].strip():
+                start, size = number, 0
+            size += length
+        chunks.sort(key=lambda c: (c.start_line, c.end_line))
     else:
         for node in tree.root_node.named_children:
             visit(node)

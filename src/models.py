@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
-ChunkType = Literal["function", "method", "class", "module", "fallback"]
+ChunkType = Literal["function", "method", "class", "module", "fallback", "section"]
 
 
 @dataclass(frozen=True)

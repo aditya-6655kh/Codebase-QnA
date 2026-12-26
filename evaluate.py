@@ -13,8 +13,9 @@ from pathlib import Path
 
 from src.config import load_env
 from src.models import CodeChunk, Repository
-from src.ingestion.filter import python_files
+from src.ingestion.filter import doc_files, python_files
 from src.chunking.chunker import chunk_python
+from src.chunking.documents import chunk_document, embedding_text
 from src.database import connection, replace_repository, as_chunk, CHUNK_COLUMNS
 from src.retrieval.embedder import Embedder, MODEL_NAME
 from src.retrieval.search import search, LEXICAL_WEIGHT, STOPWORDS
@@ -41,14 +42,14 @@ def windows(repo_id, path, source, size=50, overlap=10):
     return result
 
 
-def verify_corpus(spec, root, questions):
+def verify_corpus(spec, root, questions, read_files=python_files):
     def git(*args):
         return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
     if git('rev-parse', 'HEAD') != spec['commit_sha']:
         raise ValueError(f"Wrong commit for {spec['name']}")
     if git('status', '--porcelain', '--untracked-files=all'):
         raise ValueError(f"Evaluation requires a clean clone: {root}")
-    files = dict(python_files(root))
+    files = dict(read_files(root))
     for q in questions:
         if not q['question'].strip() or not q['evidence']:
             raise ValueError('Empty question or evidence')
@@ -75,12 +76,18 @@ def run(args):
     specs = {r['name']: r for r in data['repositories']}
     if set(roots) != set(specs) or any(q['repo'] not in specs for q in questions):
         raise ValueError('Supply one --repo NAME=PATH for every dataset repository')
-    corpora = {name: verify_corpus(spec, Path(roots[name]), [q for q in questions if q['repo']==name])
+    corpus = data.get('corpus', 'code')
+    if corpus not in ('code', 'docs'):
+        raise ValueError('Unsupported dataset corpus')
+    corpora = {name: verify_corpus(spec, Path(roots[name]), [q for q in questions if q['repo']==name],
+                                   doc_files if corpus == 'docs' else python_files)
                for name, spec in specs.items()}
     embedder = Embedder(os.environ.get('EMBEDDING_DEVICE', 'auto'), os.environ.get('EMBEDDING_CACHE', '.cache/models'))
-    from sentence_transformers import CrossEncoder
-    reranker = CrossEncoder(RERANKER, device=embedder.device, cache_folder='.cache/models',
-                           max_length=512, trust_remote_code=False)
+    reranker = None
+    if corpus == 'code':
+        from sentence_transformers import CrossEncoder
+        reranker = CrossEncoder(RERANKER, device=embedder.device, cache_folder='.cache/models',
+                               max_length=512, trust_remote_code=False)
     rows, counts = [], {}
     started = time.perf_counter()
     with connection(os.environ['DATABASE_URL']) as conn:
@@ -92,14 +99,16 @@ def run(args):
             repo = Repository(spec['id'], spec['url'], spec['commit_sha'])
             subset = [q for q in questions if q['repo'] == name]
             queries = {q['id']: embedder.query(q['question']) for q in subset}
-            for strategy in ('naive', 'ast'):
+            for strategy in (('docs',) if corpus == 'docs' else ('naive', 'ast')):
                 chunks = []
                 for path, source in corpora[name].items():
-                    chunks.extend(windows(repo.id, path, source, args.window_lines, args.overlap_lines)
-                                  if strategy == 'naive' else chunk_python(repo.id, path, source))
+                    if strategy == 'naive':
+                        chunks.extend(windows(repo.id, path, source, args.window_lines, args.overlap_lines))
+                    else:
+                        chunks.extend((chunk_document if strategy == 'docs' else chunk_python)(repo.id, path, source))
                 counts[f'{name}/{strategy}'] = len(chunks)
                 print(f'{name}: embedding {len(chunks)} {strategy} chunks', flush=True)
-                replace_repository(conn, repo, chunks, embedder.documents([c.content for c in chunks]))
+                replace_repository(conn, repo, chunks, embedder.documents([embedding_text(c) for c in chunks]))
                 conn.execute('ANALYZE code_chunks')
                 for q in subset:
                     tick = time.perf_counter()
@@ -108,6 +117,11 @@ def run(args):
                         'ORDER BY embedding <=> %s, id LIMIT %s',
                         (repo.id, queries[q['id']], args.candidates)).fetchall()]
                     variants = [(strategy+'_vector', vector, time.perf_counter()-tick)]
+                    if strategy == 'docs':
+                        tick = time.perf_counter()
+                        ranked = [h.chunk for h in search(conn, repo.id, q['question'], queries[q['id']],
+                                                         args.candidates, args.candidates, docs=True)]
+                        variants.append(('docs_hybrid', ranked, time.perf_counter()-tick))
                     if strategy == 'ast':
                         # Ablations: the original query (every word ORed, equal weights),
                         # stopwords removed only, then the current default (also weighted).
@@ -136,13 +150,13 @@ def run(args):
     report = {'created_at': datetime.now(timezone.utc).isoformat(),
               'dataset_sha256': hashlib.sha256(dataset_bytes).hexdigest(),
               'repositories': data['repositories'], 'question_count': len(questions), 'chunk_counts': counts,
-              'configuration': {'embedding': MODEL_NAME, 'reranker': RERANKER, 'device': embedder.device,
+              'configuration': {'embedding': MODEL_NAME, 'corpus': corpus, 'reranker': RERANKER if reranker else None, 'device': embedder.device,
                   'candidates': args.candidates, 'window_lines': args.window_lines, 'overlap_lines': args.overlap_lines,
                   'reranker_max_length': 512, 'rrf_constant': 60,
                   'lexical_weight': LEXICAL_WEIGHT, 'stopword_count': len(STOPWORDS),
                   'packages': {p: version(p) for p in ('torch','sentence-transformers','tree-sitter','tree-sitter-language-pack')},
                   'embedding_revision': getattr(embedder.model[0].auto_model.config, '_commit_hash', None),
-                  'reranker_revision': getattr(reranker.model.config, '_commit_hash', None)},
+                  'reranker_revision': getattr(reranker.model.config, '_commit_hash', None) if reranker else None},
               'elapsed_seconds': time.perf_counter()-started, 'summary': summarize(rows),
               'by_repository': {name: summarize([r for r in rows if r['repo']==name]) for name in specs}, 'results': rows}
     args.output.parent.mkdir(parents=True, exist_ok=True)

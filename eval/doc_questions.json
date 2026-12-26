@@ -1,0 +1,246 @@
+{
+  "schema_version": 1,
+  "corpus": "docs",
+  "provenance": "Agent-authored source-reviewed development set; labels chosen before retrieval runs, not a held-out benchmark.",
+  "repositories": [
+    {
+      "name": "itsdangerous",
+      "id": "00a27f55-448a-5be9-ae71-faa6adf3af79",
+      "url": "https://github.com/pallets/itsdangerous",
+      "commit_sha": "672971d66a2ef9f85151e53283113f33d642dabd"
+    },
+    {
+      "name": "blinker",
+      "id": "93442aff-676e-5901-a1e8-5c10d1eb3b7d",
+      "url": "https://github.com/pallets-eco/blinker",
+      "commit_sha": "c3364059663df1ddce32799d6b1922af89a345f6"
+    }
+  ],
+  "questions": [
+    {
+      "id": "itsdangerous-docs-01",
+      "repo": "itsdangerous",
+      "question": "What is this project for?",
+      "evidence": [
+        {
+          "file_path": "README.md",
+          "start_line": 7,
+          "end_line": 9,
+          "text": "Various helpers to pass data to untrusted environments and to get it\nback safe and sound. Data is cryptographically signed to ensure that a\ntoken has not been tampered with."
+        },
+        {
+          "file_path": "docs/index.rst",
+          "start_line": 10,
+          "end_line": 12,
+          "text": "Sometimes you want to send some data to untrusted environments, then get\nit back later. To do this safely, the data must be signed to detect\nchanges."
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-docs-02",
+      "repo": "itsdangerous",
+      "question": "How do I install this package?",
+      "evidence": [
+        {
+          "file_path": "docs/index.rst",
+          "start_line": 30,
+          "end_line": 30,
+          "text": "    pip install -U itsdangerous"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-docs-03",
+      "repo": "itsdangerous",
+      "question": "Where should I keep the secret key when I deploy my app?",
+      "evidence": [
+        {
+          "file_path": "docs/concepts.rst",
+          "start_line": 31,
+          "end_line": 32,
+          "text": "One way to keep the secret key separate is to read it from an\nenvironment variable. When deploying for the first time, generate a key"
+        },
+        {
+          "file_path": "docs/concepts.rst",
+          "start_line": 26,
+          "end_line": 27,
+          "text": "secret and should not be saved in source code or committed to version\ncontrol. If an attacker learns the secret key, they can change and"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-docs-04",
+      "repo": "itsdangerous",
+      "question": "Why would I give different kinds of tokens different salts?",
+      "evidence": [
+        {
+          "file_path": "docs/concepts.rst",
+          "start_line": 65,
+          "end_line": 69,
+          "text": "accounts, and upgrade links to upgrade users to a paid accounts. If all\nyou sign is the user id, and you don't use different salts, a user could\nreuse the token from the activation link to upgrade the account. If you\nuse different salts, the signatures will be different and will not be\nvalid in the other context."
+        },
+        {
+          "file_path": "docs/concepts.rst",
+          "start_line": 59,
+          "end_line": 62,
+          "text": "The salt is combined with the secret key to derive a unique key for\ndistinguishing different contexts. Unlike the secret key, the salt\ndoesn't have to be random, and can be saved in code. It only has to be\nunique between contexts, not private."
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-docs-05",
+      "repo": "itsdangerous",
+      "question": "Is it a security problem that SHA-1 is the default?",
+      "evidence": [
+        {
+          "file_path": "docs/concepts.rst",
+          "start_line": 146,
+          "end_line": 148,
+          "text": "When used as the intermediate, iterated step in HMAC, SHA-1 is not\ninsecure. In fact, even MD5 is still secure in HMAC. The security of the\nhash alone doesn't apply when used in HMAC."
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-docs-06",
+      "repo": "itsdangerous",
+      "question": "Should my application use a signer or a serializer?",
+      "evidence": [
+        {
+          "file_path": "docs/concepts.rst",
+          "start_line": 13,
+          "end_line": 13,
+          "text": "Typically, you'll want to use a serializer, not a signer. You can"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-docs-07",
+      "repo": "itsdangerous",
+      "question": "Which release dropped support for Python 3.7?",
+      "evidence": [
+        {
+          "file_path": "CHANGES.rst",
+          "start_line": 15,
+          "end_line": 15,
+          "text": "-   Drop support for Python 3.7. :pr:`372`"
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-docs-08",
+      "repo": "itsdangerous",
+      "question": "How can I contribute to this project?",
+      "evidence": [
+        {
+          "file_path": "README.md",
+          "start_line": 46,
+          "end_line": 48,
+          "text": "See our [detailed contributing documentation][contrib] for many ways to\ncontribute, including reporting issues, requesting features, asking or answering\nquestions, and making PRs."
+        }
+      ]
+    },
+    {
+      "id": "itsdangerous-docs-09",
+      "repo": "itsdangerous",
+      "question": "Can the person who receives a signed value read what is inside it?",
+      "evidence": [
+        {
+          "file_path": "docs/index.rst",
+          "start_line": 18,
+          "end_line": 19,
+          "text": "The receiver can see the data, but they can not modify it unless they\nalso have your key. So if you keep the key secret and complex, you will"
+        }
+      ]
+    },
+    {
+      "id": "blinker-docs-01",
+      "repo": "blinker",
+      "question": "What does this library do?",
+      "evidence": [
+        {
+          "file_path": "README.md",
+          "start_line": 3,
+          "end_line": 4,
+          "text": "Blinker provides a fast dispatching system that allows any number of\ninterested parties to subscribe to events, or \"signals\"."
+        },
+        {
+          "file_path": "docs/index.rst",
+          "start_line": 11,
+          "end_line": 12,
+          "text": "Blinker provides fast & simple object-to-object and broadcast\nsignaling for Python objects."
+        }
+      ]
+    },
+    {
+      "id": "blinker-docs-02",
+      "repo": "blinker",
+      "question": "What license is it released under?",
+      "evidence": [
+        {
+          "file_path": "docs/index.rst",
+          "start_line": 25,
+          "end_line": 26,
+          "text": "Blinker was written by Jason Kirtand and is provided under the MIT\nLicense. The library supports Python 3.9 or later."
+        },
+        {
+          "file_path": "LICENSE.txt",
+          "start_line": 3,
+          "end_line": 3,
+          "text": "Permission is hereby granted, free of charge, to any person obtaining a"
+        }
+      ]
+    },
+    {
+      "id": "blinker-docs-03",
+      "repo": "blinker",
+      "question": "How do I make receivers run in the order they were registered?",
+      "evidence": [
+        {
+          "file_path": "docs/index.rst",
+          "start_line": 349,
+          "end_line": 349,
+          "text": "    Signal.set_class = OrderedSet"
+        }
+      ]
+    },
+    {
+      "id": "blinker-docs-04",
+      "repo": "blinker",
+      "question": "How can I silence a signal while testing?",
+      "evidence": [
+        {
+          "file_path": "docs/index.rst",
+          "start_line": 165,
+          "end_line": 166,
+          "text": "To mute a signal, as may be required when testing, the\n:meth:`~Signal.muted` can be used as a context decorator:"
+        }
+      ]
+    },
+    {
+      "id": "blinker-docs-05",
+      "repo": "blinker",
+      "question": "Where can I talk to the maintainers?",
+      "evidence": [
+        {
+          "file_path": "README.md",
+          "start_line": 13,
+          "end_line": 13,
+          "text": "> this project, please reach out on [the Pallets Discord server][discord]."
+        }
+      ]
+    },
+    {
+      "id": "blinker-docs-06",
+      "repo": "blinker",
+      "question": "What was removed in version 1.9.0?",
+      "evidence": [
+        {
+          "file_path": "CHANGES.rst",
+          "start_line": 13,
+          "end_line": 14,
+          "text": "-   Remove previously deprecated ``__version__``, ``receiver_connected``,\n    ``Signal.temporarily_connected_to`` and ``WeakNamespace``. :pr:`172`"
+        }
+      ]
+    }
+  ]
+}

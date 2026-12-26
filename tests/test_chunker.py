@@ -60,6 +60,37 @@ print('ok')
         self.assertEqual((chunks[0].start_line, chunks[0].end_line), (1, 2))
         self.assertEqual(chunks[0].content, source)
 
+    def assert_exact_cover(self, chunks, source):
+        lines = source.split("\n")
+        for c in chunks:
+            self.assertEqual(c.content.rstrip("\n"), "\n".join(lines[c.start_line - 1:c.end_line]).rstrip("\n"))
+        self.assertEqual(len({c.chunk_id for c in chunks}), len(chunks))
+        covered = [n for c in chunks for n in range(c.start_line, c.end_line + 1)]
+        self.assertEqual(len(covered), len(set(covered)))
+        self.assertEqual({n for n, line in enumerate(lines, 1) if line.strip()} - set(covered), set())
+
+    def test_unsupported_syntax_only_affects_its_own_region(self):
+        for broken in ["def f[T = int](x: T):\n    y = x\n    return y", "class A[T = int]:\n    def m(self):\n        return 1",
+                       "type X[T = int] = list[T]", "@dec\ndef f[T = int](x: T):\n    return x"]:
+            for before, after in [(True, True), (True, False), (False, True)]:
+                source = ("import os\n\ndef first():\n    return 1\n\n" if before else "") + broken + "\n"
+                source += "\n@dec\ndef last():\n    return 2\n\nclass C:\n    z = 1\n" if after else ""
+                with self.subTest(broken=broken, before=before, after=after):
+                    chunks = chunk_python("repo", "a.py", source)
+                    self.assert_exact_cover(chunks, source)
+                    found = {(c.chunk_type, c.symbol_name) for c in chunks}
+                    self.assertLessEqual({("module", None), ("function", "first")} if before else set(), found)
+                    self.assertLessEqual({("function", "last"), ("class", "C")} if after else set(), found)
+                    # Methods recovered from a broken class must not pose as top-level functions.
+                    self.assertNotIn(("function", "m"), found)
+
+    def test_long_broken_region_is_split_into_windows_the_model_can_see(self):
+        source = "class A[T = int]:\n" + "".join(f"    def m{i}(self):\n        return {i}\n\n" for i in range(200))
+        chunks = chunk_python("repo", "a.py", source)
+        self.assert_exact_cover(chunks, source)
+        self.assertGreater(len(chunks), 5)
+        self.assertTrue(all(c.chunk_type == "fallback" and len(c.content) <= 3000 for c in chunks))
+
     def test_unicode_line_separator_is_not_a_source_newline(self):
         source = 'text = "a\u2028b"\ndef answer():\n    return text'
         function = chunk_python("repo", "a.py", source)[-1]
@@ -71,6 +102,19 @@ print('ok')
         chunks = chunk_python("repo", "a.py", source)
         self.assertEqual(len(chunks), 1)
         self.assertEqual(chunks[0].symbol_name, "outer")
+
+    def test_statements_sharing_a_line_give_one_chunk(self):
+        # Equal chunk IDs violate the primary key and used to abort the whole index.
+        for source in ["import socket  # noqa: F401\n", "import a; import b\n"]:
+            with self.subTest(source=source):
+                chunks = chunk_python("repo", "a.py", source)
+                self.assertEqual([(c.start_line, c.end_line, c.content) for c in chunks], [(1, 1, source)])
+
+    def test_trailing_comment_in_large_class_gives_unique_ids(self):
+        source = "class Big:\n    value = 1  # note\n    other = 2\n"
+        chunks = chunk_python("repo", "a.py", source, short_class_lines=2)
+        self.assertEqual([(c.start_line, c.end_line) for c in chunks], [(1, 1), (2, 2), (3, 3)])
+        self.assertEqual(len({c.chunk_id for c in chunks}), len(chunks))
 
     def test_content_changes_identity(self):
         a = chunk_python("repo", "a.py", "x = 1\n")[0]

@@ -11,6 +11,8 @@ from src.models import CodeChunk, Repository
 
 CHUNK_COLUMNS = "id, repo_id, file_path, language, chunk_type, symbol_name, parent_symbol, start_line, end_line, content"
 
+README_NAMES = ["readme.md", "readme.markdown", "readme.rst", "readme.txt", "readme"]
+
 
 def init_database(dsn: str):
     schema = Path(__file__).resolve().parents[1] / "sql" / "schema.sql"
@@ -66,6 +68,18 @@ def get_repository(conn, repo_id: str | None = None) -> Repository:
     return Repository(str(row["id"]), row["github_url"], row["commit_sha"])
 
 
+def project_overview(conn, repo_id: str) -> list[CodeChunk]:
+    """The opening section of the root README: broad questions rarely retrieve it by search."""
+    rows = conn.execute(
+        "SELECT " + CHUNK_COLUMNS + " FROM code_chunks WHERE repo_id=%s AND chunk_type='section' "
+        "AND file_path ILIKE 'readme%%' AND file_path NOT LIKE '%%/%%' "
+        # Plain names first: README.md must beat README_CN.md whatever the database collation.
+        "ORDER BY COALESCE(array_position(%s::text[], lower(file_path)), 99), "
+        "file_path COLLATE \"C\", start_line LIMIT 1", (repo_id, README_NAMES),
+    ).fetchall()
+    return [as_chunk(row) for row in rows]
+
+
 def structural_context(conn, chunk: CodeChunk) -> list[CodeChunk]:
     """Fetch imports and the enclosing class from the same pinned file/repository."""
     rows = conn.execute(
@@ -73,7 +87,9 @@ def structural_context(conn, chunk: CodeChunk) -> list[CodeChunk]:
         "WHERE repo_id=%s AND file_path=%s AND id<>%s AND "
         "((chunk_type='class' AND symbol_name=%s) OR "
         "(chunk_type='module' AND (ltrim(content) LIKE 'import %%' "
-        "OR ltrim(content) LIKE 'from %%'))) ORDER BY start_line LIMIT 8",
+        "OR ltrim(content) LIKE 'from %%'))) "
+        # Class first: in files with many imports the limit would otherwise drop it.
+        "ORDER BY (chunk_type='class') DESC, start_line LIMIT 8",
         (chunk.repo_id, chunk.file_path, chunk.chunk_id, chunk.parent_symbol),
     ).fetchall()
     return [as_chunk(row) for row in rows]
